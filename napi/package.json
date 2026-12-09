@@ -1,6 +1,6 @@
 {
   "name": "kokorobox-native",
-  "version": "0.16.13",
+  "version": "0.16.14",
   "description": "KokoroBox native bridge",
   "type": "module",
   "main": "index.js",
