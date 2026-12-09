@@ -110,6 +110,10 @@ export function createNativeDiagnostics() {
           }
           return value;
         }
+        if (target === "stopCoreProcess" && typeof value?.diagnostic === "string") {
+          record("debug", target, value.diagnostic);
+          return value;
+        }
         if (value && value.state === "error")
           record(
             "error",

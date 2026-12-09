@@ -111,6 +111,10 @@ jobs:
           key: ${{ matrix.target }}
           cache-on-failure: true
 
+      - name: Test Windows core process lifecycle
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test -p kokorobox-native --target ${{ matrix.target }} core_process::
+
       - name: Install npm dependencies
         run: pnpm install --frozen-lockfile
         working-directory: napi

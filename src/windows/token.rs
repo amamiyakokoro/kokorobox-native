@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{
@@ -23,8 +23,9 @@ fn open_current_process_token() -> Result<Handle> {
 fn token_user_buffer(token: &Handle) -> Result<Vec<usize>> {
     let mut needed = 0u32;
     unsafe {
-        let _ = GetTokenInformation(token.0, TokenUser, None, 0, &mut needed);
+        let size_result = GetTokenInformation(token.0, TokenUser, None, 0, &mut needed);
         if needed == 0 {
+            size_result.context("GetTokenInformation(TokenUser) buffer size")?;
             return Err(anyhow!(
                 "GetTokenInformation(TokenUser) returned an empty buffer"
             ));
@@ -39,7 +40,7 @@ fn token_user_buffer(token: &Handle) -> Result<Vec<usize>> {
             needed,
             &mut needed,
         )
-        .map_err(|error| anyhow!("GetTokenInformation(TokenUser) failed: {error}"))?;
+        .context("GetTokenInformation(TokenUser)")?;
         Ok(buffer)
     }
 }
@@ -93,7 +94,8 @@ pub(crate) fn process_owned_by_current_user(
     process: windows::Win32::Foundation::HANDLE,
 ) -> Result<bool> {
     let mut token = Default::default();
-    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }?;
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }
+        .context("OpenProcessToken(TOKEN_QUERY)")?;
     let token = Handle(token);
     let buffer = token_user_buffer(&token)?;
     Ok(sid_string_from_token_user(token_user_from_buffer(&buffer))? == current_user_sid()?)

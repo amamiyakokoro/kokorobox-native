@@ -3,6 +3,9 @@
 mod application;
 mod core_process;
 mod core_validation;
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub use core_process::stop_core_process_with_diagnostic;
 pub use core_process::{CoreProcessIdentity, inspect_core_process, stop_core_process};
 pub use core_validation::{CoreValidationOptions, CoreValidationResult, validate_core_profile};
 mod executables;

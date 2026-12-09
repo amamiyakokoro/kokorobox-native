@@ -129,7 +129,17 @@ const diagnosticBinding = {};
 for (const [name, descriptor] of Object.entries(
   Object.getOwnPropertyDescriptors(nativeBinding),
 )) {
-  if (/^[a-z]/.test(name) && typeof descriptor.value === "function") {
+  if (name === "stopCoreProcessWithDiagnostic") continue;
+  if (
+    name === "stopCoreProcess" &&
+    typeof nativeBinding.stopCoreProcessWithDiagnostic === "function"
+  ) {
+    const stop = wrapNativeOperation(
+      name,
+      nativeBinding.stopCoreProcessWithDiagnostic,
+    );
+    descriptor.value = async (identity) => (await stop(identity)).stopped;
+  } else if (/^[a-z]/.test(name) && typeof descriptor.value === "function") {
     descriptor.value = wrapNativeOperation(name, descriptor.value);
   }
   Object.defineProperty(diagnosticBinding, name, descriptor);

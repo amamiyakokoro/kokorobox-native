@@ -80,6 +80,43 @@ Sidecar errors use JSON Lines on stderr; Desktop can combine them with its own
 logs. Portable updates additionally preserve their last run in the user's
 temporary directory as `kokorobox-portable-updater.log`.
 
+## Windows Direct Run process recovery
+
+`inspectCoreProcess(pid, executable)` captures the canonical Mihomo path and
+the decimal `FILETIME` high and low words in the existing `started` field.
+`stopCoreProcess(identity)` opens a limited-query handle and checks creation
+time, executable path and account SID. A creation-time mismatch can establish
+PID reuse before the image path or token is queried. If access is denied, a
+system process snapshot can establish that the PID is absent or has a
+non-Mihomo executable name. A possible Mihomo process with unverifiable
+identity produces an error and requires the caller to retain the record.
+
+Native requests termination and synchronization rights only after verification.
+It compares the new handle with the retained query handle using
+`CompareObjectHandles` and waits for the verified process to exit. Both
+`true` (stopped) and `false` (conclusively stale) allow the caller to remove
+its record. Permission failures identify the operation, PID and Win32 code.
+Stale records produce a debug diagnostic with the reason and, when available,
+the expected and observed creation timestamps. No Service or elevation is
+needed for this recovery path.
+
+Desktop owns the child process and the `core.pid` file. Its existing startup
+path can recover from a stale full identity after upgrading the Native package.
+It removes the record after a resolved stop call and aborts cleanup if Native
+rejects. Desktop's Service fallback runs through separate Service connection
+handling.
+
+File lifecycle hardening belongs to Desktop's Direct Run manager. To protect
+record updates, serialize start, stop and record writes in the same lifecycle
+transaction, and scope exit callbacks and cleanup to the child and record they
+observed. Atomically replace the record after successful identity capture and
+report real removal failures while treating a missing file as already clean.
+A legacy PID-only record can identify a candidate by executable and account,
+but it cannot prove historical ownership if the same binary has been relaunched.
+Desktop should require independent ownership evidence before stopping a
+legacy candidate and should surface an unresolved record when that evidence
+is unavailable.
+
 ## Windows operations
 
 | API | Purpose |

@@ -104,6 +104,32 @@ test("the package loader wraps named and default operations while preserving cla
   }
 });
 
+test("Windows core stop preserves boolean results and logs recovery separately from errors", async () => {
+  const previous = process.env.NAPI_RS_NATIVE_LIBRARY_PATH;
+  process.env.NAPI_RS_NATIVE_LIBRARY_PATH = fileURLToPath(
+    new URL("./fixtures/native.cjs", import.meta.url),
+  );
+  let binding;
+  try {
+    binding = await import("../index.js?core-stop-diagnostics-test");
+    binding.drainNativeLogs();
+    binding.setNativeLogLevel("debug");
+    assert.equal(await binding.stopCoreProcess({ pid: 3888 }), false);
+    assert.equal(await binding.default.stopCoreProcess({ pid: 9999 }), true);
+    assert.equal(binding.default.stopCoreProcessWithDiagnostic, undefined);
+    await assert.rejects(binding.stopCoreProcess({ pid: 1234 }), /win32_error=5/);
+    const entries = binding.drainNativeLogs();
+    assert.deepEqual(entries.map(({ level }) => level), ["debug", "debug", "error"]);
+    assert.ok(entries.every(({ target }) => target === "stopCoreProcess"));
+    assert.match(entries[0].msg, /pid=3888.*snapshot_image_name_mismatch/);
+  } finally {
+    binding?.setNativeLogLevel("info");
+    binding?.drainNativeLogs();
+    if (previous === undefined) delete process.env.NAPI_RS_NATIVE_LIBRARY_PATH;
+    else process.env.NAPI_RS_NATIVE_LIBRARY_PATH = previous;
+  }
+});
+
 test("an error status is logged without turning it into an exception", () => {
   const logs = createNativeDiagnostics();
   const status = { state: "error", message: "Extension refused the policy" };

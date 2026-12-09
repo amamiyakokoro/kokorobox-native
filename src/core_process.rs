@@ -17,23 +17,43 @@ pub(crate) fn core_path(path: &str) -> Result<PathBuf> {
         bail!("core executable path must be absolute");
     }
     let path = std::fs::canonicalize(path).context("resolve core executable")?;
-    let name = path
-        .file_name()
-        .and_then(|v| v.to_str())
-        .unwrap_or_default();
-    if !matches!(
-        name.to_ascii_lowercase().as_str(),
-        "mihomo" | "mihomo-alpha" | "mihomo.exe" | "mihomo-alpha.exe"
-    ) {
-        bail!("process executable must be Mihomo");
-    }
+    validate_core_name(&path)?;
     Ok(path)
 }
 
-pub fn inspect_core_process(pid: u32, executable: &str) -> Result<Option<CoreProcessIdentity>> {
+fn validate_core_name(path: &std::path::Path) -> Result<()> {
+    if !path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_core_name)
+    {
+        bail!("process executable must be Mihomo");
+    }
+    Ok(())
+}
+
+fn is_core_name(name: &str) -> bool {
+    ["mihomo", "mihomo-alpha", "mihomo.exe", "mihomo-alpha.exe"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+}
+
+fn validate_pid(pid: u32) -> Result<()> {
     if pid == 0 || pid > i32::MAX as u32 || pid == std::process::id() {
         bail!("invalid core process id");
     }
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+mod windows_process;
+
+#[cfg(target_os = "windows")]
+pub use windows_process::inspect_core_process;
+
+#[cfg(not(target_os = "windows"))]
+pub fn inspect_core_process(pid: u32, executable: &str) -> Result<Option<CoreProcessIdentity>> {
+    validate_pid(pid)?;
     let expected = core_path(executable)?;
     let Some((actual, started)) = platform::inspect(pid)? else {
         return Ok(None);
@@ -48,6 +68,21 @@ pub fn inspect_core_process(pid: u32, executable: &str) -> Result<Option<CorePro
     }))
 }
 
+#[cfg(target_os = "windows")]
+pub fn stop_core_process(identity: &CoreProcessIdentity) -> Result<bool> {
+    stop_core_process_with_diagnostic(identity).map(|(stopped, _)| stopped)
+}
+
+/// Used by the Node binding to pass lifecycle details to the application's diagnostic queue.
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub fn stop_core_process_with_diagnostic(
+    identity: &CoreProcessIdentity,
+) -> Result<(bool, Option<String>)> {
+    windows_process::stop_core_process(identity)
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn stop_core_process(identity: &CoreProcessIdentity) -> Result<bool> {
     if identity.started.is_empty() {
         bail!("core process creation identity is required");
@@ -214,99 +249,6 @@ mod platform {
             }
         }
         bail!("core process did not exit before deadline")
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod platform {
-    use super::*;
-    use windows::Win32::{
-        Foundation::{CloseHandle, FILETIME, HANDLE, WAIT_OBJECT_0},
-        System::Threading::{
-            GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
-            WaitForSingleObject,
-        },
-    };
-    use windows::core::PWSTR;
-    struct Process(HANDLE);
-    impl Drop for Process {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-    fn open(pid: u32, terminate: bool) -> Result<Process> {
-        let access = PROCESS_QUERY_LIMITED_INFORMATION
-            | PROCESS_SYNCHRONIZE
-            | if terminate {
-                PROCESS_TERMINATE
-            } else {
-                Default::default()
-            };
-        Ok(Process(unsafe { OpenProcess(access, false, pid) }?))
-    }
-    fn identity(process: &Process) -> Result<(PathBuf, String)> {
-        let mut buffer = [0u16; 32768];
-        let mut size = buffer.len() as u32;
-        unsafe {
-            QueryFullProcessImageNameW(
-                process.0,
-                PROCESS_NAME_WIN32,
-                PWSTR(buffer.as_mut_ptr()),
-                &mut size,
-            )
-        }?;
-        let mut created = FILETIME::default();
-        let mut exited = FILETIME::default();
-        let mut kernel = FILETIME::default();
-        let mut user = FILETIME::default();
-        unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) }?;
-        Ok((
-            PathBuf::from(String::from_utf16(&buffer[..size as usize])?),
-            format!("{}:{}", created.dwHighDateTime, created.dwLowDateTime),
-        ))
-    }
-    pub fn inspect(pid: u32) -> Result<Option<(PathBuf, String)>> {
-        match open(pid, false) {
-            Ok(process) => {
-                if unsafe { WaitForSingleObject(process.0, 0) } == WAIT_OBJECT_0 {
-                    return Ok(None);
-                }
-                if !crate::windows::process_owned_by_current_user(process.0)? {
-                    return Ok(None);
-                }
-                Ok(Some(identity(&process)?))
-            }
-            Err(error) => {
-                if error
-                    .downcast_ref::<windows::core::Error>()
-                    .is_some_and(|e| e.code().0 as u32 == 0x80070057)
-                {
-                    return Ok(None);
-                }
-                Err(error)
-            }
-        }
-    }
-    pub fn stop(expected: &CoreProcessIdentity) -> Result<bool> {
-        let process = open(expected.pid, true)?;
-        if !crate::windows::process_owned_by_current_user(process.0)? {
-            return Ok(false);
-        }
-        let (path, started) = identity(&process)?;
-        if std::fs::canonicalize(path)? != std::path::Path::new(&expected.executable)
-            || started != expected.started
-        {
-            return Ok(false);
-        }
-        // Windows has no POSIX grace signals. Terminate the verified handle.
-        unsafe { TerminateProcess(process.0, 0) }?;
-        if unsafe { WaitForSingleObject(process.0, 8000) } != WAIT_OBJECT_0 {
-            bail!("core process did not exit before deadline");
-        }
-        Ok(true)
     }
 }
 
