@@ -246,22 +246,22 @@ fn classify_package(
 
 fn metadata_for_package(package: &Package) -> Option<PackageMetadata> {
     let id = package.Id().ok()?;
-    let package_full_name = id.FullName().ok()?.to_string();
-    let package_family_name = id.FamilyName().ok()?.to_string();
+    let package_full_name = id.FullName().ok()?.to_string_lossy();
+    let package_family_name = id.FamilyName().ok()?.to_string_lossy();
     let framework = package.IsFramework().unwrap_or(false);
     let resource_package = package.IsResourcePackage().unwrap_or(false);
     let optional = package.IsOptional().unwrap_or(false);
     let publisher = id
         .Publisher()
-        .map(|value| value.to_string())
+        .map(|value| value.to_string_lossy())
         .unwrap_or_default();
     let publisher_display_name = package
         .PublisherDisplayName()
-        .map(|value| value.to_string())
+        .map(|value| value.to_string_lossy())
         .unwrap_or_default();
     let installed_path = package
         .InstalledPath()
-        .map(|value| value.to_string())
+        .map(|value| value.to_string_lossy())
         .unwrap_or_default();
     Some(PackageMetadata {
         package_full_name,
@@ -269,11 +269,11 @@ fn metadata_for_package(package: &Package) -> Option<PackageMetadata> {
         display_name: package
             .DisplayName()
             .ok()
-            .and_then(|value| non_empty(value.to_string())),
+            .and_then(|value| non_empty(value.to_string_lossy())),
         description: package
             .Description()
             .ok()
-            .and_then(|value| non_empty(value.to_string())),
+            .and_then(|value| non_empty(value.to_string_lossy())),
         category: classify_package(
             package.SignatureKind().ok(),
             framework,
